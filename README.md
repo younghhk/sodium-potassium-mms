@@ -1,26 +1,143 @@
-## Computing MMS in External Datasets
+# Computing Metabolite-Based Scores (MMS) in External Datasets
 
-This repository provides a standardized approach for computing metabolite-based scores (MMS) for recovery biomarkers of sodium, potassium, and the sodium-to-potassium ratio in external datasets using metabolite weights derived from the IDATA study.
+This repository provides tools for computing metabolite-based scores (MMS) for recovery biomarkers of sodium, potassium, and the sodium-to-potassium ratio in external metabolomics datasets.
 
-MMS are available for serum, 24-hour urine, and first morning void (FMV) urine metabolites.
+The MMS were developed using metabolite weights estimated in the IDATA study and are intended for application in independent datasets.
 
-Because metabolomics platforms and metabolite availability may differ across studies, MMS in external datasets are computed using the subset of IDATA metabolites available in the external dataset. Consequently, the resulting scores should be interpreted as **IDATA-derived MMS based on overlapping metabolites** and are intended primarily for within-study association analyses.
+MMS are available for:
 
-### Metabolite Preprocessing
+* Serum metabolites
+* 24-hour urine metabolites
+* First morning void (FMV) urine metabolites
 
-The IDATA MMS models were developed using standardized metabolite values. The coefficient files distributed in this repository contain only the metabolite weights (beta coefficients). Therefore, metabolite values must be standardized before score calculation.
+## Repository Contents
 
-For external datasets, standardization is performed within the external study population:
+```text
+├── compute_MMS_external.R
+├── IDATA_MMS_sodium_serum.xlsx
+├── IDATA_MMS_sodium_24hrurine.xlsx
+├── IDATA_MMS_sodium_FMV.xlsx
+├── IDATA_MMS_...
+└── README.md
+```
 
-* If a case/control indicator is provided, metabolites are standardized using controls only.
-* If no case/control indicator is provided, metabolites are standardized using all study participants.
-* If `use_controls = FALSE`, metabolites are standardized using all participants regardless of whether a case/control variable is available.
+## Files
 
-This approach produces a score that reflects the relative metabolite pattern within the external study population.
+### compute_MMS_external.R
 
-### MMS Calculation
+Contains a reusable function:
 
-For each participant, the MMS is calculated as:
+```r
+compute_MMS_external(ext_df, IDATA_df)
+```
+
+The function:
+
+* Matches metabolites between the external dataset and the MMS coefficient file using Metabolon identifiers
+* Standardizes metabolite values in the external dataset
+* Computes the MMS as a weighted sum of standardized metabolites
+
+The same function can be used for all MMS. Only the MMS-specific coefficient file changes.
+
+### MMS Coefficient Files (`IDATA_MMS_*.xlsx`)
+
+One coefficient file is provided for each MMS.
+
+Examples:
+
+* `IDATA_MMS_sodium_serum.xlsx`
+* `IDATA_MMS_sodium_24hrurine.xlsx`
+* `IDATA_MMS_potassium_serum.xlsx`
+
+Each file contains:
+
+| Column        | Description                                                        |
+| ------------- | ------------------------------------------------------------------ |
+| term          | Metabolite name or internal identifier used during MMS development |
+| beta          | Metabolite weight used for score calculation                       |
+| COMP_ID_IDATA | Metabolon Compound ID                                              |
+| CHEM_ID_IDATA | Metabolon Chemical ID                                              |
+
+Additional metadata columns may be present and are ignored by the function.
+
+Rows with `term == "(Intercept)"` are automatically excluded.
+
+## Matching Metabolites Across Datasets
+
+Metabolites are matched using Metabolon identifiers.
+
+The function attempts matching in the following order:
+
+1. `COMP_ID_IDATA`
+2. `CHEM_ID_IDATA`
+
+Only metabolites successfully matched between the coefficient file and the external dataset are included in score calculation.
+
+Unmatched metabolites are automatically excluded and reported.
+
+**Recommendation:** External datasets should use Metabolon Compound IDs (COMP IDs) as metabolite column names whenever possible.
+
+**Note:** Metabolon identifiers may change over time. If expected metabolites are not matched using COMP IDs, manual verification using CHEM IDs is recommended.
+
+## Requirements for the External Dataset
+
+The external dataset (`ext_df`) must:
+
+* Contain one row per participant
+* Contain metabolite measurements as columns
+* Use Metabolon COMP IDs or CHEM IDs as metabolite identifiers
+
+A case/control variable is optional and is only required if control-based standardization is desired.
+
+## Metabolite Preprocessing
+
+Before computing MMS, metabolite data should be processed similarly to the original Metabolon outputs used during MMS development.
+
+### Serum Metabolites
+
+Serum MMS were developed using:
+
+* Batch-norm-Imputed metabolite values from Metabolon
+* Natural log-transformed metabolite values
+
+### Urine Metabolites
+
+Urine MMS were developed using:
+
+* Batch-norm-Imputed metabolite values from Metabolon
+* Osmolality-normalized metabolite values
+* Natural log-transformed metabolite values
+
+Whenever possible, external datasets should apply comparable preprocessing before MMS calculation.
+
+## MMS Calculation
+
+### Step 1. Metabolite Matching
+
+Metabolites are matched automatically using Metabolon identifiers.
+
+Only metabolites available in both the coefficient file and the external dataset are included.
+
+### Step 2. Standardization
+
+Metabolites are standardized within the external dataset before score calculation.
+
+By default:
+
+* If a case/control variable is provided, metabolites are standardized using controls only.
+* If no case/control variable is provided, metabolites are standardized using all participants.
+
+Alternatively:
+
+```r
+use_controls = FALSE
+```
+
+forces standardization using all participants.
+
+### Step 3. Score Calculation
+
+For participant *i*:
 
 ```text
 MMS_i = Σ_j (β_j × Z_ij)
@@ -28,50 +145,91 @@ MMS_i = Σ_j (β_j × Z_ij)
 
 where:
 
-* `β_j` is the IDATA-derived coefficient for metabolite `j`.
-* `Z_ij` is the standardized value of metabolite `j` for participant `i` in the external dataset.
+* `β_j` is the MMS coefficient for metabolite `j`
+* `Z_ij` is the standardized value of metabolite `j` for participant `i`
 
-Only metabolites that are successfully matched between the IDATA coefficient file and the external dataset are included in the score calculation.
+### Step 4. Missing Data
 
-### Interpretation
+By default:
 
-The MMS generated by this procedure should be interpreted as a relative metabolite score within the external study.
+* Participants missing any metabolite required for score calculation receive an MMS value of `NA`.
 
-Because:
+Optionally:
 
-* metabolites are standardized within each external dataset,
-* metabolite availability may vary across platforms,
-* and some MMS metabolites may be unavailable in a given study,
+* Missing metabolite values may be mean-imputed prior to standardization.
 
-absolute MMS values are generally not expected to be directly comparable across cohorts.
+## Interpretation
 
-Accordingly, these scores are most appropriate for:
+The MMS summarizes the metabolomic pattern associated with the corresponding recovery biomarker using metabolite weights estimated during MMS development.
 
-* association analyses within a study,
-* risk stratification within a study,
-* testing whether higher or lower MMS values are associated with outcomes of interest.
+Higher MMS values indicate greater similarity to the metabolomic profile associated with higher levels of the corresponding biomarker.
 
-Direct comparison of MMS distributions or absolute MMS values across independent cohorts is not recommended.
+The MMS may be used in:
 
-### Missing Data
+* Association analyses
+* Risk stratification
+* Replication studies
+* Validation studies
+* Prediction models
 
-By default, participants missing any metabolite required for score calculation receive an MMS value of `NA`.
+Because metabolite availability, metabolite distributions, and metabolomics platforms may differ across studies, absolute MMS values may not be directly comparable across cohorts. Interpretation should focus on associations and effect estimates within each study.
 
-Optionally, missing metabolite values may be mean-imputed prior to standardization.
+## Example Usage
 
-### Important Note
+### External Dataset with Case-Control Design
 
-The serum metabolites used during MMS development were the natural log-transformed Batch-norm-Imputed metabolite values provided by Metabolon.
+```r
+library(readxl)
 
-The urine metabolites used during MMS development were the natural log-transformed Batch-norm-Imputed and osmolality-normalized metabolite values provided by Metabolon.
+IDATA_df <- read_excel("IDATA_MMS_sodium_serum.xlsx")
+ext_df <- read.csv("external_case_control.csv")
 
-To maximize comparability with the original IDATA analyses, external datasets should apply equivalent preprocessing whenever possible before computing MMS.
+res <- compute_MMS_external(
+  ext_df = ext_df,
+  IDATA_df = IDATA_df,
+  case_col = "case"
+)
 
-### Recommended Interpretation
+ext_df$MMS_sodium_serum <- res$score
+```
 
-The objective of this implementation is to preserve the metabolite weighting structure learned in IDATA while allowing application across external metabolomics datasets that may differ in metabolite coverage and metabolite distributions.
+### External Dataset Without Case-Control Information
 
-As a result, the MMS should be interpreted as an IDATA-derived metabolite score that captures a similar biological signature, rather than as an exact numerical replication of the original IDATA score.
+```r
+library(readxl)
+
+IDATA_df <- read_excel("IDATA_MMS_sodium_serum.xlsx")
+ext_df <- read.csv("external_cohort.csv")
+
+res <- compute_MMS_external(
+  ext_df = ext_df,
+  IDATA_df = IDATA_df
+)
+
+ext_df$MMS_sodium_serum <- res$score
+```
+
+### Force Standardization Using All Participants
+
+```r
+res <- compute_MMS_external(
+  ext_df = ext_df,
+  IDATA_df = IDATA_df,
+  use_controls = FALSE
+)
+```
+
+## Example Downstream Analysis
+
+```r
+library(survival)
+
+clogit(
+  case ~ MMS_sodium_serum + covariates + strata(match_id),
+  data = ext_df
+)
+```
+
 
 <!--
 # Computing MMS in External Datasets
