@@ -448,4 +448,13 @@ For questions or clarifications, please contact the study team at erikka.loftfie
 .
 
 
+
+
+External groups will have different metabolomics datasets.
+Some metabolites may be missing.
+Different platforms may be used.
+Main goal is testing associations in external cohorts.
+
+Under those conditions,probably keep cohort-specific standardization.
+
 -->
