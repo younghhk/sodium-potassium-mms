@@ -7,18 +7,36 @@ compute_MMS_external <- function(
   na_handling = c("complete", "mean_impute"),
   # ONLY use Metabolon IDs for matching
   idata_id_cols = c("COMP_ID_IDATA", "CHEM_ID_IDATA"),
-  idata_id_labels = c("COMP_ID", "CHEM_ID")
+  idata_id_labels = c("COMP_ID", "CHEM_ID"),
+  id_type = c("auto", "COMP_ID", "CHEM_ID")
 ) {
 
   na_handling <- match.arg(na_handling)
+  id_type <- match.arg(id_type)
 
   stopifnot(is.data.frame(ext_df), is.data.frame(IDATA_df))
   stopifnot(all(c("term", "beta") %in% names(IDATA_df)))
+  if (anyDuplicated(names(ext_df))) {
+    stop("ext_df must have unique column names.")
+  }
+  if (length(idata_id_cols) != length(idata_id_labels)) {
+    stop("idata_id_cols and idata_id_labels must have the same length.")
+  }
+  if (id_type != "auto") {
+    idata_id_cols <- paste0(id_type, "_IDATA")
+    idata_id_labels <- id_type
+    if (!idata_id_cols %in% names(IDATA_df)) {
+      stop("IDATA_df is missing the requested ID column: ", idata_id_cols)
+    }
+  }
 
   # -------------------------------------------------
   # Remove intercept row 
   # -------------------------------------------------
-  IDATA_df <- IDATA_df[IDATA_df$term != "(Intercept)", , drop = FALSE]
+  IDATA_df <- IDATA_df[!is.na(IDATA_df$term) & IDATA_df$term != "(Intercept)", , drop = FALSE]
+  if (anyDuplicated(IDATA_df$term)) {
+    stop("IDATA_df must have unique metabolite terms.")
+  }
 
   has_case_col <- case_col %in% names(ext_df)
 
@@ -42,8 +60,8 @@ compute_MMS_external <- function(
   mapping <- data.frame(
     IDATA_row = seq_len(nrow(IDATA_df)),
     term = as.character(IDATA_df$term),
-    matched_ext_col = NA_character_,
-    matched_id_type = NA_character_,
+    matched_ext_col = rep(NA_character_, nrow(IDATA_df)),
+    matched_id_type = rep(NA_character_, nrow(IDATA_df)),
     stringsAsFactors = FALSE
   )
 
@@ -74,43 +92,72 @@ compute_MMS_external <- function(
   used_mapping <- mapping[matched_rows, , drop = FALSE]
   used_terms <- used_mapping$term
   used_ext_cols <- used_mapping$matched_ext_col
-
-  betas <- IDATA_df$beta[used_mapping$IDATA_row]
-  names(betas) <- used_terms
-
-  X <- as.matrix(ext_df[, used_ext_cols, drop = FALSE])
-  colnames(X) <- used_terms
-
-  # -------------------------------------------------
-  # Determine mean / SD (external dataset only)
-  # -------------------------------------------------
-  if (use_idata_scaling) {
-
-    mu  <- IDATA_df$mean_idata[used_mapping$IDATA_row]
-    sdv <- IDATA_df$sd_idata[used_mapping$IDATA_row]
-
-  } else if (use_controls && has_case_col) {
-
-    ctrl_idx <- which(as.numeric(ext_df[[case_col]]) == 0)
-    if (length(ctrl_idx) < 2) {
-      warning("Fewer than 2 controls found. Using all samples for standardization.")
-      mu  <- colMeans(X, na.rm = TRUE)
-      sdv <- apply(X, 2, sd, na.rm = TRUE)
-    } else {
-      mu  <- colMeans(X[ctrl_idx, , drop = FALSE], na.rm = TRUE)
-      sdv <- apply(X[ctrl_idx, , drop = FALSE], 2, sd, na.rm = TRUE)
-    }
-
-  } else {
-
-    mu  <- colMeans(X, na.rm = TRUE)
-    sdv <- apply(X, 2, sd, na.rm = TRUE)
-
+  ambiguous_cols <- unique(used_ext_cols[duplicated(used_ext_cols)])
+  if (length(ambiguous_cols)) {
+    stop(
+      "External columns match more than one metabolite: ",
+      paste(ambiguous_cols, collapse = ", "),
+      ". Specify id_type = 'COMP_ID' or 'CHEM_ID' for a single-ID dataset, ",
+      "or resolve the ambiguous columns before scoring."
+    )
   }
 
-  sdv[sdv == 0 | is.na(sdv)] <- NA_real_
+  betas <- IDATA_df$beta[used_mapping$IDATA_row]
+  if (!is.numeric(betas) || any(!is.finite(betas))) {
+    stop("Matched metabolite weights must be finite numbers.")
+  }
+  names(betas) <- used_terms
 
-  # -------------------------------------------------
+  matched_data <- ext_df[, used_ext_cols, drop = FALSE]
+  numeric_cols <- vapply(matched_data, is.numeric, logical(1))
+  if (!all(numeric_cols)) {
+    stop("Matched metabolite columns must be numeric: ",
+         paste(used_ext_cols[!numeric_cols], collapse = ", "))
+  }
+  X <- as.matrix(matched_data)
+  if (any(is.infinite(X))) {
+    stop("Matched metabolite columns contain infinite values: ",
+         paste(used_ext_cols[colSums(is.infinite(X)) > 0], collapse = ", "))
+  }
+  colnames(X) <- used_terms
+
+  scaling <- "external_all"
+  reference <- X
+  if (use_idata_scaling) {
+    scaling <- "IDATA"
+    mu <- IDATA_df$mean_idata[used_mapping$IDATA_row]
+    sdv <- IDATA_df$sd_idata[used_mapping$IDATA_row]
+    if (!is.numeric(mu) || !is.numeric(sdv)) {
+      stop("IDATA scaling means and standard deviations must be numeric.")
+    }
+  } else {
+    if (use_controls && has_case_col) {
+      case <- as.character(ext_df[[case_col]])
+      if (any(!is.na(case) & !case %in% c("0", "1"))) {
+        stop("The case column must use 0 for controls and 1 for cases. ",
+             "Use use_controls = FALSE to standardize on all participants.")
+      }
+      ctrl_idx <- which(case == "0")
+      if (length(ctrl_idx) < 2) {
+        warning("Fewer than 2 controls found. Using all samples for standardization.")
+      } else {
+        scaling <- "external_controls"
+        reference <- X[ctrl_idx, , drop = FALSE]
+      }
+    }
+    mu <- colMeans(reference, na.rm = TRUE)
+    sdv <- apply(reference, 2, sd, na.rm = TRUE)
+  }
+
+  invalid_scale <- !is.finite(mu) | !is.finite(sdv) | sdv <= 0
+  if (any(invalid_scale)) {
+    stop(
+      "Cannot standardize matched metabolite columns using ", scaling,
+      " (check for constant values, insufficient observations, or invalid reference statistics): ",
+      paste(used_ext_cols[invalid_scale], collapse = ", ")
+    )
+  }
+
   # Missing value handling
   # -------------------------------------------------
   if (na_handling == "mean_impute") {
@@ -134,13 +181,7 @@ compute_MMS_external <- function(
     n_matched = length(used_terms),
     mapping = used_mapping[, c("term", "matched_ext_col", "matched_id_type")],
     dropped_terms = IDATA_df$term[!(IDATA_df$term %in% used_terms)],
-    scaling = if (use_idata_scaling) {
-      "IDATA"
-    } else if (use_controls && has_case_col) {
-      "external_controls"
-    } else {
-      "external_all"
-    }
+    scaling = scaling
   )
 
   return(list(
