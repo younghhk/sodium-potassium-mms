@@ -2,6 +2,10 @@
 
 Use the IDATA coefficients to calculate multi-metabolite scores (MMS) in an independent dataset. Each of the three scores is available for serum, 24-hour urine, and first morning void (FMV) urine metabolomics. The sodium-to-potassium score has its own fitted coefficients.
 
+## How to cite
+
+Hong, H. G. (2026). *IDATA sodium, potassium, and sodium-to-potassium metabolite scores* (Version 1.0.0) [Computer software]. Zenodo. [https://doi.org/10.5281/zenodo.25253651](https://doi.org/10.5281/zenodo.25253651)
+
 ## Get started
 
 Choose the coefficient workbook for your exposure and specimen. Prepare one row per participant with numeric Metabolon columns, then select the participants whose measurements will define the metabolite means and standard deviations.

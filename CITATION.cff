@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "Please cite the versioned Zenodo release if you use these weights or scoring code."
+type: software
+title: "IDATA sodium, potassium, and sodium-to-potassium metabolite scores"
+authors:
+  - family-names: Hong
+    given-names: Hyokyoung Grace
+version: "1.0.0"
+date-released: "2026-12-15"
+doi: "10.5281/zenodo.25253651"
+url: "https://zenodo.org/records/25253651"
+repository-code: "https://github.com/younghhk/sodium-potassium-mms"
